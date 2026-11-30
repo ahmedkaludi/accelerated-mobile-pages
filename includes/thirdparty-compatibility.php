@@ -1709,8 +1709,13 @@ function ampforwp_newsp_td_render_css(){
 		if(!empty($tdc_status)){
 		global $amp_td_custom_css;
 		$cssData = $newspaper_css = '';
+		$newspaper_css_url = array();
 		$newspaper_css_url[] = get_template_directory_uri().'/style.css';
-		$newspaper_css_url[] = TDC_URL_LEGACY . '/assets/css/td_legacy_main.css';
+		// tagDiv Composer defines this only while its legacy bundle is loaded.
+		// Posts can still carry tdc_content after the plugin is inactive or on a build that no longer sets the constant. #5761
+		if ( defined( 'TDC_URL_LEGACY' ) ) {
+			$newspaper_css_url[] = TDC_URL_LEGACY . '/assets/css/td_legacy_main.css';
+		}
 		if($newspaper_css_url){
 			foreach ($newspaper_css_url as $key => $urlValue) {
 		    $cssData = ampforwp_get_remote_content($urlValue);
