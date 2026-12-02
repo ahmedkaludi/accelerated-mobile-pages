@@ -8839,92 +8839,90 @@ function ampforwp_remove_unwanted_code($content){
 		return $content;
 	}
   
-	// Strip invalid standalone `label` attributes from anchors without crossing attribute
-	// boundaries (previous regex enabled Stored XSS via href="label=" ... title="javascript:...").
-	// Only rewrite tags that actually need label removal or dangerous-protocol scrubbing.
-	if ( preg_match( '/<a\b[^>]*(?:\slabel\s*=|\bhref\s*=\s*[\'"]\s*(?:javascript|vbscript|data)\s*:)/i', $content ) ) {
+	// Strip a real `label` attribute and block dangerous href protocols.
+	// `label=` inside a quoted value must not select the tag: a previous
+	// [^>]* gate treated that text as markup and saveHTML() then wrote
+	// raw < > from &{...} attribute values back into the page.
+	$has_label_attr = preg_match( '/<a\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*\slabel\s*=/i', $content );
+	$has_bad_href   = preg_match( '/<a\b[^>]*\bhref\s*=\s*[\'"]\s*(?:javascript|vbscript|data)\s*:/i', $content );
+	if ( $has_label_attr || $has_bad_href ) {
 		$content = preg_replace_callback( '/<a\b[^>]*>/i', 'ampforwp_sanitize_anchor_opening_tag', $content );
 	}
 	return $content;
 }
 
 /**
- * Sanitize an opening <a> tag: remove standalone label attrs and block dangerous href protocols.
+ * Sanitize an opening <a> tag: remove a real label attribute and block dangerous href protocols.
+ *
+ * The tag is parsed only to read attributes. It is returned unchanged unless a
+ * real `label` attribute is present or the href protocol must be replaced.
+ * Rebuilt tags are escaped with esc_attr() and are never taken from saveHTML().
  *
  * @param array $matches Full opening-tag match from preg_replace_callback.
  * @return string Sanitized opening tag.
  */
 function ampforwp_sanitize_anchor_opening_tag( $matches ) {
 	$tag = isset( $matches[0] ) ? $matches[0] : '';
-	if ( '' === $tag ) {
+	if ( '' === $tag || ! class_exists( 'DOMDocument' ) ) {
 		return $tag;
 	}
 
-	// Skip tags that neither have a real label attribute nor a dangerous href protocol.
-	$needs_label_strip = (bool) preg_match( '/(?<=\s)label\s*=/i', $tag );
-	$needs_href_scrub  = (bool) preg_match( '/\bhref\s*=\s*[\'"]\s*(?:javascript|vbscript|data)\s*:/i', $tag );
+	$dom      = new DOMDocument();
+	$previous = libxml_use_internal_errors( true );
+	// Wrap so loadHTML can parse a single opening tag fragment safely.
+	$loaded = @$dom->loadHTML(
+		'<?xml encoding="utf-8"><div id="ampforwp-a-wrap">' . $tag . '</a></div>',
+		LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
+	);
+	libxml_clear_errors();
+	libxml_use_internal_errors( $previous );
+
+	if ( ! $loaded ) {
+		return $tag;
+	}
+
+	$anchors = $dom->getElementsByTagName( 'a' );
+	if ( $anchors->length < 1 ) {
+		return $tag;
+	}
+	$anchor = $anchors->item( 0 );
+
+	// DOM distinguishes a real label attribute from the same text inside a value.
+	$needs_label_strip = $anchor->hasAttribute( 'label' );
+	$clean_href        = null;
+	$needs_href_scrub  = false;
+	if ( $anchor->hasAttribute( 'href' ) ) {
+		$href       = $anchor->getAttribute( 'href' );
+		$clean_href = ampforwp_sanitize_anchor_href( $href );
+		if ( '' === $clean_href ) {
+			$clean_href = '#';
+		}
+		$needs_href_scrub = ( $clean_href !== $href );
+	}
+
 	if ( ! $needs_label_strip && ! $needs_href_scrub ) {
 		return $tag;
 	}
 
-	if ( class_exists( 'DOMDocument' ) ) {
-		$dom = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		// Wrap so loadHTML can parse a single opening tag fragment safely.
-		$loaded = @$dom->loadHTML(
-			'<?xml encoding="utf-8"><div id="ampforwp-a-wrap">' . $tag . '</a></div>',
-			LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
-		);
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		if ( $loaded ) {
-			$anchors = $dom->getElementsByTagName( 'a' );
-			if ( $anchors->length > 0 ) {
-				$anchor = $anchors->item( 0 );
-
-				// Remove only the real `label` attribute (DOM sees attrs distinctly; aria-label is untouched).
-				if ( $anchor->hasAttribute( 'label' ) ) {
-					$anchor->removeAttribute( 'label' );
-				}
-
-				if ( $anchor->hasAttribute( 'href' ) ) {
-					$href  = $anchor->getAttribute( 'href' );
-					$clean = ampforwp_sanitize_anchor_href( $href );
-					if ( '' === $clean ) {
-						$anchor->setAttribute( 'href', '#' );
-					} elseif ( $clean !== $href ) {
-						$anchor->setAttribute( 'href', $clean );
-					}
-				}
-
-				$saved = $dom->saveHTML( $anchor );
-				if ( is_string( $saved ) && '' !== $saved ) {
-					// saveHTML may emit a full <a>...</a>; keep opening tag only.
-					if ( preg_match( '/<a\b[^>]*>/i', $saved, $open ) ) {
-						return $open[0];
-					}
-				}
+	$html = '<a';
+	if ( $anchor->hasAttributes() ) {
+		foreach ( $anchor->attributes as $attr ) {
+			$name = $attr->nodeName;
+			if ( 'label' === strtolower( $name ) ) {
+				continue;
 			}
+			if ( ! preg_match( '/^[A-Za-z_:][A-Za-z0-9:._-]*$/', $name ) ) {
+				continue;
+			}
+			$value = $attr->nodeValue;
+			if ( 'href' === strtolower( $name ) ) {
+				$value = $clean_href;
+			}
+			$html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
 		}
 	}
 
-	// Fallback when DOMDocument is unavailable or parsing fails:
-	// require whitespace before `label=` so values like href="label=" are never matched.
-	$tag = preg_replace( '/(?<=\s)label\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>\/]+)/i', '', $tag );
-	$tag = preg_replace_callback(
-		'/\bhref\s*=\s*(["\'])(.*?)\1/i',
-		function ( $href_match ) {
-			$clean = ampforwp_sanitize_anchor_href( html_entity_decode( $href_match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-			if ( '' === $clean ) {
-				$clean = '#';
-			}
-			return 'href=' . $href_match[1] . $clean . $href_match[1];
-		},
-		$tag
-	);
-
-	return $tag;
+	return $html . '>';
 }
 
 /**
