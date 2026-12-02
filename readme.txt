@@ -4,7 +4,7 @@ Tags: AMP, accelerated mobile pages, mobile, google amp, SEO
 Donate link: https://www.paypal.me/Kaludi/25
 Requires at least: 6.4
 Tested up to: 7.1
-Stable tag: 1.1.22
+Stable tag: 1.1.23
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -194,6 +194,15 @@ You can contact us from [here](https://ampforwp.com/contact/)
 11. Pingdom Speed Report for AMP
 
 == Changelog ==
+= 1.1.23 (02 December 2026) =
+* Fixed : Unauthenticated Stored Cross-Site Scripting in AMP anchor rewriting via label= inside comment attributes reported by Patchstack
+* Fixed : PHP Fatal error: Uncaught Error: Undefined constant "TDC_URL_LEGACY #5761
+* Fixed : PHP Warning: Attempt to read property "ID" on null in #5760
+* Fixed : Browser errors were logged to the console #5759
+* Fixed : Elements use prohibited ARIA attributes #5757
+* Fixed : PHP Warning: mkdir(): File name too long in in cache app due to CSS #5756
+* Fixed : Gallery photos were not visible in the AMP version. #5695
+
 = 1.1.22 (23 November 2026) =
 * Fixed : Unauthenticated XSS in AMP comment output via libxml attribute serialization reported by Patchstack (Santh)
 * Fixed : Unauthenticated Stored Cross-Site Scripting in the AMP Page Builder Comments module via htmlspecialchars_decode() of comment content repoted by Wordfence (UKO)

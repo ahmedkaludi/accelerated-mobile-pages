@@ -7567,7 +7567,8 @@ function ampforwp_add_global_scripts($data){
         }
     }
     // AddThis Support #3068   
-	if ( ampforwp_get_setting('enable-add-this-option') && ( is_single() || (is_page() && ampforwp_get_setting('ampforwp-page-social') ) ) && !ampforwp_woocommerce_conditional_check() && !checkAMPforPageBuilderStatus(ampforwp_get_the_ID()) && ( ampforwp_get_setting('addthis-floating-share') == true || ampforwp_get_setting('addthis-inline-share') == true))  {
+	$addthis_ids = function_exists( 'ampforwp_get_addthis_ids' ) ? ampforwp_get_addthis_ids() : array( 'pub_id' => '' );
+	if ( '' !== $addthis_ids['pub_id'] && ampforwp_get_setting('enable-add-this-option') && ( is_single() || (is_page() && ampforwp_get_setting('ampforwp-page-social') ) ) && !ampforwp_woocommerce_conditional_check() && !checkAMPforPageBuilderStatus(ampforwp_get_the_ID()) && ( ampforwp_get_setting('addthis-floating-share') == true || ampforwp_get_setting('addthis-inline-share') == true))  {
  		if ( empty( $data['amp_component_scripts']['amp-addthis'] ) ) {
 			$data['amp_component_scripts']['amp-addthis'] = 'https://cdn.ampproject.org/v0/amp-addthis-0.1.js';
 		}
@@ -8838,92 +8839,90 @@ function ampforwp_remove_unwanted_code($content){
 		return $content;
 	}
   
-	// Strip invalid standalone `label` attributes from anchors without crossing attribute
-	// boundaries (previous regex enabled Stored XSS via href="label=" ... title="javascript:...").
-	// Only rewrite tags that actually need label removal or dangerous-protocol scrubbing.
-	if ( preg_match( '/<a\b[^>]*(?:\slabel\s*=|\bhref\s*=\s*[\'"]\s*(?:javascript|vbscript|data)\s*:)/i', $content ) ) {
+	// Strip a real `label` attribute and block dangerous href protocols.
+	// `label=` inside a quoted value must not select the tag: a previous
+	// [^>]* gate treated that text as markup and saveHTML() then wrote
+	// raw < > from &{...} attribute values back into the page.
+	$has_label_attr = preg_match( '/<a\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*\slabel\s*=/i', $content );
+	$has_bad_href   = preg_match( '/<a\b[^>]*\bhref\s*=\s*[\'"]\s*(?:javascript|vbscript|data)\s*:/i', $content );
+	if ( $has_label_attr || $has_bad_href ) {
 		$content = preg_replace_callback( '/<a\b[^>]*>/i', 'ampforwp_sanitize_anchor_opening_tag', $content );
 	}
 	return $content;
 }
 
 /**
- * Sanitize an opening <a> tag: remove standalone label attrs and block dangerous href protocols.
+ * Sanitize an opening <a> tag: remove a real label attribute and block dangerous href protocols.
+ *
+ * The tag is parsed only to read attributes. It is returned unchanged unless a
+ * real `label` attribute is present or the href protocol must be replaced.
+ * Rebuilt tags are escaped with esc_attr() and are never taken from saveHTML().
  *
  * @param array $matches Full opening-tag match from preg_replace_callback.
  * @return string Sanitized opening tag.
  */
 function ampforwp_sanitize_anchor_opening_tag( $matches ) {
 	$tag = isset( $matches[0] ) ? $matches[0] : '';
-	if ( '' === $tag ) {
+	if ( '' === $tag || ! class_exists( 'DOMDocument' ) ) {
 		return $tag;
 	}
 
-	// Skip tags that neither have a real label attribute nor a dangerous href protocol.
-	$needs_label_strip = (bool) preg_match( '/(?<=\s)label\s*=/i', $tag );
-	$needs_href_scrub  = (bool) preg_match( '/\bhref\s*=\s*[\'"]\s*(?:javascript|vbscript|data)\s*:/i', $tag );
+	$dom      = new DOMDocument();
+	$previous = libxml_use_internal_errors( true );
+	// Wrap so loadHTML can parse a single opening tag fragment safely.
+	$loaded = @$dom->loadHTML(
+		'<?xml encoding="utf-8"><div id="ampforwp-a-wrap">' . $tag . '</a></div>',
+		LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
+	);
+	libxml_clear_errors();
+	libxml_use_internal_errors( $previous );
+
+	if ( ! $loaded ) {
+		return $tag;
+	}
+
+	$anchors = $dom->getElementsByTagName( 'a' );
+	if ( $anchors->length < 1 ) {
+		return $tag;
+	}
+	$anchor = $anchors->item( 0 );
+
+	// DOM distinguishes a real label attribute from the same text inside a value.
+	$needs_label_strip = $anchor->hasAttribute( 'label' );
+	$clean_href        = null;
+	$needs_href_scrub  = false;
+	if ( $anchor->hasAttribute( 'href' ) ) {
+		$href       = $anchor->getAttribute( 'href' );
+		$clean_href = ampforwp_sanitize_anchor_href( $href );
+		if ( '' === $clean_href ) {
+			$clean_href = '#';
+		}
+		$needs_href_scrub = ( $clean_href !== $href );
+	}
+
 	if ( ! $needs_label_strip && ! $needs_href_scrub ) {
 		return $tag;
 	}
 
-	if ( class_exists( 'DOMDocument' ) ) {
-		$dom = new DOMDocument();
-		$previous = libxml_use_internal_errors( true );
-		// Wrap so loadHTML can parse a single opening tag fragment safely.
-		$loaded = @$dom->loadHTML(
-			'<?xml encoding="utf-8"><div id="ampforwp-a-wrap">' . $tag . '</a></div>',
-			LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD
-		);
-		libxml_clear_errors();
-		libxml_use_internal_errors( $previous );
-
-		if ( $loaded ) {
-			$anchors = $dom->getElementsByTagName( 'a' );
-			if ( $anchors->length > 0 ) {
-				$anchor = $anchors->item( 0 );
-
-				// Remove only the real `label` attribute (DOM sees attrs distinctly; aria-label is untouched).
-				if ( $anchor->hasAttribute( 'label' ) ) {
-					$anchor->removeAttribute( 'label' );
-				}
-
-				if ( $anchor->hasAttribute( 'href' ) ) {
-					$href  = $anchor->getAttribute( 'href' );
-					$clean = ampforwp_sanitize_anchor_href( $href );
-					if ( '' === $clean ) {
-						$anchor->setAttribute( 'href', '#' );
-					} elseif ( $clean !== $href ) {
-						$anchor->setAttribute( 'href', $clean );
-					}
-				}
-
-				$saved = $dom->saveHTML( $anchor );
-				if ( is_string( $saved ) && '' !== $saved ) {
-					// saveHTML may emit a full <a>...</a>; keep opening tag only.
-					if ( preg_match( '/<a\b[^>]*>/i', $saved, $open ) ) {
-						return $open[0];
-					}
-				}
+	$html = '<a';
+	if ( $anchor->hasAttributes() ) {
+		foreach ( $anchor->attributes as $attr ) {
+			$name = $attr->nodeName;
+			if ( 'label' === strtolower( $name ) ) {
+				continue;
 			}
+			if ( ! preg_match( '/^[A-Za-z_:][A-Za-z0-9:._-]*$/', $name ) ) {
+				continue;
+			}
+			$value = $attr->nodeValue;
+			if ( 'href' === strtolower( $name ) ) {
+				$value = $clean_href;
+			}
+			$html .= ' ' . $name . '="' . esc_attr( $value ) . '"';
 		}
 	}
 
-	// Fallback when DOMDocument is unavailable or parsing fails:
-	// require whitespace before `label=` so values like href="label=" are never matched.
-	$tag = preg_replace( '/(?<=\s)label\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s>\/]+)/i', '', $tag );
-	$tag = preg_replace_callback(
-		'/\bhref\s*=\s*(["\'])(.*?)\1/i',
-		function ( $href_match ) {
-			$clean = ampforwp_sanitize_anchor_href( html_entity_decode( $href_match[2], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-			if ( '' === $clean ) {
-				$clean = '#';
-			}
-			return 'href=' . $href_match[1] . $clean . $href_match[1];
-		},
-		$tag
-	);
-
-	return $tag;
+	return $html . '>';
 }
 
 /**
@@ -10894,48 +10893,3 @@ if ( ! function_exists( 'ampforwp_sanitize_amp_img_srcset_remove_avif' ) ) {
 	}
 }
 add_filter( 'ampforwp_the_content_last_filter', 'ampforwp_sanitize_amp_img_srcset_remove_avif', 5 );
-
-add_filter('ampforwp_the_content_last_filter', 'ampforwp_fix_broken_amp_carousel', 20);
-
-function ampforwp_fix_broken_amp_carousel($content) {
-    // Check if AMP is active (using AMPforWP or similar AMP plugin)
-    if (!function_exists('is_amp_endpoint') || !is_amp_endpoint()) {
-        return $content;
-    }
-
-    // Define the regex pattern to match the carousel with dynamic ID and gallery items
-    $pattern = '/<amp-carousel[^>]*id="carousel-with-carousel-preview-[0-9]+"[^>]*>.*?(<div class="ampforwp-gallery-item amp-carousel-container">.*?)<\/amp-carousel>(.*?)<amp-image-lightbox[^>]*id="gallery-lightbox"[^>]*>.*?<\/amp-image-lightbox>/s';
-
-    // Process the content if the pattern is found
-    if (preg_match($pattern, $content, $matches)) {
-        $gallery_items = $matches[1];
-        $after_carousel = $matches[2];
-
-        // Extract individual images
-        preg_match_all('/<amp-img src="([^"]+)" width="(\d+)" height="(\d+)"[^>]*>.*?<\/amp-img>/', $gallery_items, $image_matches);
-
-        // Generate a unique ID for the new carousel
-        $new_carousel_id = 'carousel-with-preview-' . wp_generate_uuid4();
-
-        // Build the new carousel
-        $new_carousel = sprintf('<amp-carousel id="%s" width="600" height="480" type="slides" layout="responsive" loop autoplay controls>', esc_attr($new_carousel_id));
-        for ($i = 0; $i < count($image_matches[0]); $i++) {
-            $src = $image_matches[1][$i];
-            $width = $image_matches[2][$i];
-            $height = $image_matches[3][$i];
-            $new_carousel .= sprintf(
-                '<amp-img src="%s" width="%s" height="%s" layout="fill" on="tap:gallery-lightbox" role="button" tabindex="%d"></amp-img>',
-                esc_url($src), esc_attr($width), esc_attr($height), $i
-            );
-        }
-        $new_carousel .= '</amp-carousel>';
-
-        // Preserve content after the carousel (e.g., bookmarks)
-        $new_content = $new_carousel . $after_carousel;
-
-        // Replace the old carousel and its lightbox with the new content
-        $content = preg_replace($pattern, $new_content, $content);
-    }
-
-    return $content;
-}
