@@ -361,6 +361,23 @@ function ampforwp_code_to_add_in_htaccess(){
     return $htaccess_cntn;
 }
 
+/**
+ * CSS inside real style elements. Comment text and other body HTML are excluded
+ * so a guest comment cannot be copied into style amp-custom.
+ *
+ * @param string $html Full AMP page HTML.
+ * @return string
+ */
+function ampforwp_tree_shaking_style_css( $html ) {
+    if ( ! is_string( $html ) || '' === $html ) {
+        return '';
+    }
+    if ( ! preg_match_all( '/<style\b[^>]*>(.*?)<\/style>/is', $html, $blocks ) ) {
+        return '';
+    }
+    return implode( "\n", $blocks[1] );
+}
+
 function ampforwp_white_list_selectors($completeContent){
     $white_list = array();
     if(ampforwp_get_setting('ampforwp_css_tree_shaking')==1 && ampforwp_get_setting('content-sneak-peek')==1 ){
@@ -370,10 +387,14 @@ function ampforwp_white_list_selectors($completeContent){
        $white_list[] = '.amp-carousel-img img';
     }
     $white_list = (array)apply_filters('ampforwp_tree_shaking_white_list_selector',$white_list);
+    $style_css = ampforwp_tree_shaking_style_css( $completeContent );
     $w_l_str = '';
     for($i=0;$i<count($white_list);$i++){
         $f = $white_list[$i];
-        preg_match_all('/'.$f.'{(.*?)}/s', $completeContent, $matches);
+        if ( ! is_string( $f ) || '' === $f ) {
+            continue;
+        }
+        preg_match_all('/'.$f.'{(.*?)}/s', $style_css, $matches);
         if(isset($matches[0][0])){
             $w_l_str .= $matches[0][0];
         }
@@ -396,13 +417,14 @@ if( !function_exists("ampforwp_tree_shaking_purify_amphtml") ){
             libxml_use_internal_errors(true);
             $tmpDoc->loadHTML($completeContent);
             $font_css = '';
+            $style_css = ampforwp_tree_shaking_style_css( $completeContent );
             if('swift-icons'==ampforwp_get_setting('ampforwp_font_icon')){
-                preg_match_all("/@font-face\s\{(.*?)\}/si", $completeContent, $matches);
+                preg_match_all("/@font-face\s\{(.*?)\}/si", $style_css, $matches);
                 foreach ($matches[0] as $key => $value) {
                     $font_css .= $value;
                 }
             }
-                preg_match_all("/@font-face{(.*?)\}/si", $completeContent, $matches1);
+                preg_match_all("/@font-face{(.*?)\}/si", $style_css, $matches1);
                 foreach ($matches1[0] as $key => $value) {
                     $font_css .= $value;
                 }
@@ -424,6 +446,10 @@ if( !function_exists("ampforwp_tree_shaking_purify_amphtml") ){
                 $sheet.=$font_css;
                 $sheet.=$white_lists;
                 $sheet = stripcslashes($sheet);
+                // \x3c / \074 in scraped CSS become "<" here. Drop the style end tag
+                // so that markup cannot leave <style amp-custom>. Keep ">" for child combinators.
+                $sheet = str_replace( "\0", '', $sheet );
+                $sheet = preg_replace( '#</\s*style#i', '', $sheet );
                 if(strpos($sheet, '-keyframes')!==false){
                     $sheet = preg_replace("/@(-o-|-moz-|-webkit-|-ms-)*keyframes\s(.*?){([0-9%a-zA-Z,\s.]*{(.*?)})*[\s\n]*}/s", "", $sheet);
                 }
@@ -432,13 +458,15 @@ if( !function_exists("ampforwp_tree_shaking_purify_amphtml") ){
                 if(class_exists('transposh_plugin')){
                      ampforwp_clear_css_on_transposh_rtl($sheet);
                 }
-                if(preg_match('/<style\samp-custom>(.*?)<\/style>/s', $completeContent,$matches)){
-                    $completeContent = preg_replace("/<style\samp-custom>(.*?)<\/style>/s", "".$comment."<style amp-custom>".$sheet."</style>", $completeContent);
-                }else if(preg_match('/<style\samp-custom>(.*)<\/style>/s', $completeContent,$matches)){
-                    $completeContent = preg_replace("/<style\samp-custom>(.*)<\/style>/s", "".$comment."<style amp-custom>".$sheet."</style>", $completeContent);
-                }else if(preg_match('/<style\samp-custom>.*<\/style>/s', $completeContent,$matches)){
-                     $completeContent = preg_replace("/<style\samp-custom>.*<\/style>/s", "".$comment."<style amp-custom>".$sheet."</style>", $completeContent);
-                }
+                $injected = $comment . '<style amp-custom>' . $sheet . '</style>';
+                $completeContent = preg_replace_callback(
+                    '/<style\samp-custom>.*?<\/style>/s',
+                    function () use ( $injected ) {
+                        return $injected;
+                    },
+                    $completeContent,
+                    1
+                );
             }
         }
         //for fonts

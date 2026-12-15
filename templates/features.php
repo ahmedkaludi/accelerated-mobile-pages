@@ -10817,10 +10817,114 @@ if( function_exists('get_imagify_option')){
 }
 
 /**
- * Remove duplicate AVIF entries from amp-img srcset to satisfy AMP validation
- * (multiple candidates with same width/pixel density are invalid).
- * Only removes AVIF when a non-AVIF candidate exists for the same descriptor,
- * so "only AVIF" srcsets are left intact.
+ * Normalize an amp-img srcset so AMP does not see duplicate widths or densities.
+ *
+ * Commas inside image URLs (Jetpack Photon fit=1600,900, used by FIFU featured
+ * images) are not srcset separators. Splitting on every comma turns one URL
+ * into two implicit 1x candidates. A srcset that is only that URL is removed.
+ * When a non-AVIF candidate exists for a descriptor, the AVIF duplicate from
+ * Imagify is dropped. An AVIF-only candidate is kept.
+ *
+ * @param string $srcset Raw srcset attribute value.
+ * @return string Normalized srcset, or an empty string when the attribute should be removed.
+ */
+if ( ! function_exists( 'ampforwp_normalize_amp_img_srcset' ) ) {
+	function ampforwp_normalize_amp_img_srcset( $srcset ) {
+		$srcset = trim( (string) $srcset );
+		if ( $srcset === '' ) {
+			return '';
+		}
+
+		// A comma starts a new candidate only when the next token is a URL.
+		$chunks = preg_split( '/,\s*(?=(?:https?:\/\/|\/\/|data:|\/))/i', $srcset );
+		if ( ! is_array( $chunks ) ) {
+			return '';
+		}
+
+		$described = array();
+		foreach ( $chunks as $chunk ) {
+			$chunk = trim( $chunk );
+			if ( $chunk === '' ) {
+				continue;
+			}
+
+			$descriptor = '';
+			if ( preg_match( '/^(.*\S)\s+(\d+w|\d+(?:\.\d+)?x)$/i', $chunk, $match ) ) {
+				$url        = $match[1];
+				$descriptor = strtolower( $match[2] );
+			} else {
+				$url = $chunk;
+			}
+
+			// The 1.1.12 splitter inserted a space after commas that belong in the URL.
+			$url = preg_replace( '/\s+/', '', $url );
+			if ( ! is_string( $url ) || $url === '' ) {
+				continue;
+			}
+			$url = str_replace( ',', '%2C', $url );
+
+			if ( $descriptor === '' ) {
+				// A URL with no descriptor is an implicit 1x. It cannot share a
+				// srcset with width candidates, and on its own it is only the src.
+				continue;
+			}
+
+			if ( substr( $descriptor, -1 ) === 'w' ) {
+				$key = 'w:' . (string) (int) $descriptor;
+			} else {
+				$key = 'x:' . (string) (float) $descriptor;
+			}
+
+			$candidate = array(
+				'url'        => $url,
+				'descriptor' => $descriptor,
+				'is_avif'    => (bool) preg_match( '/\.avif(?:$|[?#])/i', $url ),
+			);
+			if ( ! isset( $described[ $key ] ) ) {
+				$described[ $key ] = array();
+			}
+			$described[ $key ][] = $candidate;
+		}
+
+		if ( empty( $described ) ) {
+			return '';
+		}
+
+		$has_width = false;
+		foreach ( array_keys( $described ) as $key ) {
+			if ( strpos( $key, 'w:' ) === 0 ) {
+				$has_width = true;
+				break;
+			}
+		}
+
+		$parts = array();
+		foreach ( $described as $key => $group ) {
+			if ( $has_width && strpos( $key, 'w:' ) !== 0 ) {
+				continue;
+			}
+			if ( ! is_array( $group ) || empty( $group ) ) {
+				continue;
+			}
+			$chosen = null;
+			foreach ( $group as $candidate ) {
+				if ( empty( $candidate['is_avif'] ) ) {
+					$chosen = $candidate;
+					break;
+				}
+			}
+			if ( null === $chosen ) {
+				$chosen = $group[0];
+			}
+			$parts[] = $chosen['url'] . ' ' . $chosen['descriptor'];
+		}
+
+		return implode( ', ', $parts );
+	}
+}
+
+/**
+ * Remove duplicate amp-img srcset candidates that fail AMP validation.
  */
 if ( ! function_exists( 'ampforwp_sanitize_amp_img_srcset_remove_avif' ) ) {
 	function ampforwp_sanitize_amp_img_srcset_remove_avif( $content ) {
@@ -10832,59 +10936,23 @@ if ( ! function_exists( 'ampforwp_sanitize_amp_img_srcset_remove_avif' ) ) {
 			return $content;
 		}
 		$result = preg_replace_callback(
-			'/<amp-img([^>]*\ssrcset=["\'])([^"\']*)(["\'][^>]*)>/i',
+			'/<amp-img([^>]*\ssrcset\s*=\s*["\'])([^"\']*)(["\'][^>]*)>/i',
 			function ( $m ) {
-				if ( ! is_array( $m ) || ! isset( $m[1], $m[2], $m[3] ) ) {
+				if ( ! is_array( $m ) || ! isset( $m[0], $m[1], $m[2], $m[3] ) ) {
 					return isset( $m[0] ) ? $m[0] : '';
 				}
 				try {
-					$prefix = $m[1];
-					$srcset = $m[2];
-					$suffix = $m[3];
-					$parts  = array_map( 'trim', explode( ',', $srcset ) );
-					$kept   = array();
-					$by_descriptor = array();
-					foreach ( $parts as $part ) {
-						if ( $part === '' ) {
-							continue;
-						}
-						if ( preg_match( '/^(\S+)\s+(\d+w|\d+(?:\.\d+)?x)$/', $part, $match ) && isset( $match[1], $match[2] ) ) {
-							$url        = $match[1];
-							$descriptor = $match[2];
-							$is_avif    = (bool) preg_match( '/\.avif(\?|$)/i', $url );
-							if ( ! isset( $by_descriptor[ $descriptor ] ) ) {
-								$by_descriptor[ $descriptor ] = array();
-							}
-							$by_descriptor[ $descriptor ][] = array( 'part' => $part, 'is_avif' => $is_avif );
-						} else {
-							$kept[] = $part;
-						}
+					$normalized = ampforwp_normalize_amp_img_srcset( $m[2] );
+					if ( $normalized === '' ) {
+						$removed = preg_replace( '/\ssrcset\s*=\s*(["\']).*?\1/i', '', $m[0], 1 );
+						return is_string( $removed ) ? $removed : $m[0];
 					}
-					foreach ( $by_descriptor as $candidates ) {
-						if ( ! is_array( $candidates ) ) {
-							continue;
-						}
-						$has_non_avif = false;
-						foreach ( $candidates as $c ) {
-							if ( is_array( $c ) && isset( $c['is_avif'] ) && ! $c['is_avif'] ) {
-								$has_non_avif = true;
-								break;
-							}
-						}
-						foreach ( $candidates as $c ) {
-							if ( ! is_array( $c ) || ! isset( $c['part'] ) ) {
-								continue;
-							}
-							if ( $has_non_avif && ! empty( $c['is_avif'] ) ) {
-								continue;
-							}
-							$kept[] = $c['part'];
-						}
+					if ( $normalized === $m[2] ) {
+						return $m[0];
 					}
-					$new_srcset = implode( ', ', $kept );
-					return '<amp-img' . $prefix . $new_srcset . $suffix . '>';
+					return '<amp-img' . $m[1] . $normalized . $m[3] . '>';
 				} catch ( \Exception $e ) {
-					return isset( $m[0] ) ? $m[0] : ( '<amp-img' . $m[1] . $m[2] . $m[3] . '>' );
+					return $m[0];
 				}
 			},
 			$content

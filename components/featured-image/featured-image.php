@@ -99,10 +99,17 @@ function ampforwp_framework_get_featured_image(){
 				if(empty($image[2])){
 					$image[2] = 600;
 				}
-				if ( empty($srcet) ) {
-					$srcet = $image[0];
+				// A bare image URL is not a srcset. FIFU / Jetpack Photon URLs contain
+				// commas (fit=1600,900). AMP treats those commas as candidate
+				// separators and reports duplicate 1x densities.
+				if ( ! empty( $srcet ) && function_exists( 'ampforwp_normalize_amp_img_srcset' ) ) {
+					$srcet = ampforwp_normalize_amp_img_srcset( $srcet );
 				}
-				$amp_html = '<amp-img data-hero src="'.esc_url($image[0]).'" srcset="'.esc_html($srcet).'" width="'.esc_attr($image[1]).'" height="'.esc_attr($image[2]).'" layout="responsive" alt="'.esc_attr($alt).'"></amp-img>';
+				$srcset_attr = '';
+				if ( ! empty( $srcet ) ) {
+					$srcset_attr = ' srcset="' . esc_html( $srcet ) . '"';
+				}
+				$amp_html = '<amp-img data-hero src="'.esc_url($image[0]).'"'.$srcset_attr.' width="'.esc_attr($image[1]).'" height="'.esc_attr($image[2]).'" layout="responsive" alt="'.esc_attr($alt).'"></amp-img>';
 			}
 		}
 		elseif ( ampforwp_is_custom_field_featured_image() ) {
