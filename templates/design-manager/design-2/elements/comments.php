@@ -77,7 +77,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 				                                   'add_placeholder' => true,
 				                                )
 			                          	 ) ) );
-			                        	$sanitized_comment_content = $sanitizer->get_amp_content();
+			                        	$sanitized_comment_content = ampforwp_escape_comment_attributes( $sanitizer->get_amp_content() );
 										//phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 			                        	echo $sanitized_comment_content;// amphtml content, no kses ?>      
 									</div>

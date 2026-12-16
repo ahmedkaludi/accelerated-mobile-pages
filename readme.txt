@@ -4,7 +4,7 @@ Tags: AMP, accelerated mobile pages, mobile, google amp, SEO
 Donate link: https://www.paypal.me/Kaludi/25
 Requires at least: 6.4
 Tested up to: 7.1
-Stable tag: 1.1.24
+Stable tag: 1.1.25
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -194,10 +194,11 @@ You can contact us from [here](https://ampforwp.com/contact/)
 11. Pingdom Speed Report for AMP
 
 == Changelog ==
-= 1.1.24 (07 December 2026) =
+= 1.1.24 (16 December 2026) =
 * Fixed : Unauthenticated Stored Cross-Site Scripting via Optimize CSS (beta) tree shaking copying @font-face rules from comment content into style amp-custom
 * Fixed : Multiple image candidates with the same width or pixel density found in attribute 'srcset' in tag 'amp-img' when the featured image comes from the FIFU plugin
 * Fixed : Authenticated (Author+) Stored Cross-Site Scripting via SVG upload sanitizer bypass (prefixed script, javascript: href, and SMIL)
+* Fixed : Unauthenticated Stored Cross-Site Scripting via the non-AMP converter rewriting on="tap" across the whole page
 
 = 1.1.23 (02 December 2026) =
 * Fixed : Unauthenticated Stored Cross-Site Scripting in AMP anchor rewriting via label= inside comment attributes reported by Patchstack

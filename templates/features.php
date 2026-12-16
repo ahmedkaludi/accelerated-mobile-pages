@@ -3890,7 +3890,7 @@ function ampforwp_frontpage_comments() {
 				                          $emoji_content = wpautop( $emoji_content );
 					                      $sanitizer = new AMPFORWP_Content( $emoji_content, array(), apply_filters( 'ampforwp_content_sanitizers', array( 'AMP_Img_Sanitizer' => array(),
 					                      'AMP_Video_Sanitizer' => array() ) ) );
-					                      $sanitized_comment_content = $sanitizer->get_amp_content();
+					                      $sanitized_comment_content = ampforwp_escape_comment_attributes( $sanitizer->get_amp_content() );
 										  //phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped	
 					                      echo $sanitized_comment_content;//amphtml content, no kses
 				                           ?>
