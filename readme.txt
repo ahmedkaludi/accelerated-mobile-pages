@@ -197,6 +197,7 @@ You can contact us from [here](https://ampforwp.com/contact/)
 = 1.1.24 (07 December 2026) =
 * Fixed : Unauthenticated Stored Cross-Site Scripting via Optimize CSS (beta) tree shaking copying @font-face rules from comment content into style amp-custom
 * Fixed : Multiple image candidates with the same width or pixel density found in attribute 'srcset' in tag 'amp-img' when the featured image comes from the FIFU plugin
+* Fixed : Authenticated (Author+) Stored Cross-Site Scripting via SVG upload sanitizer bypass (prefixed script, javascript: href, and SMIL)
 
 = 1.1.23 (02 December 2026) =
 * Fixed : Unauthenticated Stored Cross-Site Scripting in AMP anchor rewriting via label= inside comment attributes reported by Patchstack
