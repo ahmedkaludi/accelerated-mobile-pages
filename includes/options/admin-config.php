@@ -1712,6 +1712,7 @@ $args = array(
     'menu_type'             => 'menu', //Specify if the admin menu should appear or not. Options: menu or submenu (Under appearance only)
     'allow_sub_menu'        => true, // Show the sections below the admin menu item or not
     'menu_title'            => esc_html__( 'AMP', 'accelerated-mobile-pages' ),
+    'menu_icon'             => 'div', // Leave the menu image empty so the AMP icon can be added via CSS.
     'page_title'            => esc_html__('Accelerated Mobile Pages Options','accelerated-mobile-pages'),
     'display_version'       => AMPFORWP_VERSION,
     'update_notice'         => false,
