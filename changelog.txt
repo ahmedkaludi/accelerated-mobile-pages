@@ -5,6 +5,7 @@
 * Fixed : Authenticated (Author+) Stored Cross-Site Scripting via SVG upload sanitizer bypass (prefixed script, javascript: href, and SMIL)
 * Fixed : Unauthenticated Stored Cross-Site Scripting via the non-AMP converter rewriting on="tap" across the whole page
 * Fixed : Unauthenticated Stored Cross-Site Scripting via page-wide entity decoding in ampforwp_minify_html_output() and libxml comment attributes
+* Fixed : Authenticated (Contributor+) Stored Cross-Site Scripting via 'ampforwp_filtered_post_ids' Parameter
 
 = 1.1.23 (02 December 2026) =
 * Fixed : Unauthenticated Stored Cross-Site Scripting in AMP anchor rewriting via label= inside comment attributes reported by Patchstack

@@ -35,9 +35,13 @@ function ampforwp_select_post_meta( $post ) {
 						</ul>
 						<input type="hidden" id="ampforwp_filtered_post_nounce" name="ampforwp_filtered_post_nounce" value="<?php echo esc_attr(wp_create_nonce( 'ampforwp_filtered_post_nounce' ))?>"/>
 						<input type="hidden" id="ampforwp_filtered_this_post_id" value='<?php echo esc_attr(ampforwp_get_the_ID())?>'/>
-						<input type="hidden" id="ampforwp_filtered_post_ids" name="ampforwp_filtered_post_ids" value='<?php echo (!empty($infinite_posts))? json_encode($infinite_posts):"[]";?>'/>
+						<input type="hidden" id="ampforwp_filtered_post_ids" name="ampforwp_filtered_post_ids" value="<?php echo esc_attr( ! empty( $infinite_posts ) ? wp_json_encode( $infinite_posts ) : '[]' ); ?>"/>
 						<div style="margin:10px 5px" id="ampforwp-post-tag-ihtml">
-							<?php foreach ($infinite_posts as $key => $value) {?>
+							<?php foreach ($infinite_posts as $key => $value) {
+								if ( ! is_object( $value ) || ! isset( $value->title ) ) {
+									continue;
+								}
+								?>
 								<p class="ampforwp-tag-sp"><?php echo esc_attr($value->title);?><span style="cursor:pointer;float:right" onclick="ampforwp_remove_item(<?php echo esc_attr($key)?>)">x</span></p>
 							<?php }?>
 						</div>
