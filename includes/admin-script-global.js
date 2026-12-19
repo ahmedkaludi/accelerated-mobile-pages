@@ -224,18 +224,29 @@ function ampforwpFilterPost() {
         document.getElementById("ampforwp_filtered_post_ids").value = JSON.stringify(pdata);
         ampforwp_build_infinite_scroll_tag();
     }else{
-        document.getElementById('afwp-post-tag-error').innerHTML = 'Only 2 post allowed in infinite scroll';
+        document.getElementById('afwp-post-tag-error').textContent = 'Only 2 post allowed in infinite scroll';
     }
   }
   function ampforwp_build_infinite_scroll_tag(){
     let ampforwp_filtered_post_ids = document.getElementById("ampforwp_filtered_post_ids").value;
     let pdata = JSON.parse(ampforwp_filtered_post_ids);
-    let iHtml = '';
+    let container = document.getElementById('ampforwp-post-tag-ihtml');
+    container.textContent = '';
     for (let index = 0; index < pdata.length; index++) {
         const element = pdata[index];
-        iHtml += '<p class="ampforwp-tag-sp">'+element.title+' <span style="cursor:pointer;float:right" onclick="ampforwp_remove_item('+index+')">x</span></p>';
+        let tag = document.createElement('p');
+        tag.className = 'ampforwp-tag-sp';
+        tag.appendChild(document.createTextNode((element && element.title ? String(element.title) : '') + ' '));
+        let remove = document.createElement('span');
+        remove.style.cursor = 'pointer';
+        remove.style.float = 'right';
+        remove.textContent = 'x';
+        remove.addEventListener('click', function () {
+            ampforwp_remove_item(index);
+        });
+        tag.appendChild(remove);
+        container.appendChild(tag);
     }
-    document.getElementById('ampforwp-post-tag-ihtml').innerHTML = iHtml;
   }
   function ampforwp_remove_item(idx){
     let ampforwp_filtered_post_ids = document.getElementById("ampforwp_filtered_post_ids").value;

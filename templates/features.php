@@ -1028,10 +1028,32 @@ function ampforwp_title_meta_save( $post_id ) {
         $ampforwp_redirection_status = sanitize_text_field( $_POST[ 'ampforwp-redirection-on-off' ] );
         update_post_meta( $post_id, 'ampforwp-redirection-on-off', $ampforwp_redirection_status );
     }
-	if( isset( $_POST[ 'ampforwp_filtered_post_ids' ] ) ) {
-		/* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized	 */
-		$recent_posts = $_POST[ 'ampforwp_filtered_post_ids' ];
-		update_post_meta( $post_id, 'ampforwp_filtered_post_ids', $recent_posts );
+	if ( isset( $_POST['ampforwp_filtered_post_ids'] ) && current_user_can( 'edit_post', $post_id ) ) {
+		$raw     = wp_unslash( $_POST['ampforwp_filtered_post_ids'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- decoded and rebuilt below.
+		$decoded = json_decode( is_string( $raw ) ? $raw : '' );
+		$clean   = array();
+		if ( is_array( $decoded ) ) {
+			foreach ( $decoded as $item ) {
+				if ( count( $clean ) >= 2 ) {
+					break;
+				}
+				if ( is_object( $item ) && isset( $item->id ) ) {
+					$id = absint( $item->id );
+				} elseif ( is_array( $item ) && isset( $item['id'] ) ) {
+					$id = absint( $item['id'] );
+				} else {
+					continue;
+				}
+				if ( ! $id || ! get_post( $id ) ) {
+					continue;
+				}
+				$clean[] = array(
+					'id'    => $id,
+					'title' => sanitize_text_field( get_the_title( $id ) ),
+				);
+			}
+		}
+		update_post_meta( $post_id, 'ampforwp_filtered_post_ids', wp_json_encode( $clean ) );
 	}
 }
 add_action( 'save_post', 'ampforwp_title_meta_save' );
