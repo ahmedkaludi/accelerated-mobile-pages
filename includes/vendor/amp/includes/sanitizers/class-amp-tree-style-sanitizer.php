@@ -1949,16 +1949,16 @@ class AMP_treeshaking_Style_Sanitizer extends AMP_tree_Base_Sanitizer {
 					$message .= sprintf( ' (%d%%)', $pending_stylesheet['size'] / $pending_stylesheet['original_size'] * 100 );
 				}
 				$message .= ': ';
-				$message .= $pending_stylesheet['node']->nodeName;
+				$message .= esc_html( $pending_stylesheet['node']->nodeName );
 				if ( $pending_stylesheet['node']->getAttribute( 'id' ) ) {
-					$message .= '#' . $pending_stylesheet['node']->getAttribute( 'id' );
+					$message .= '#' . esc_html( $pending_stylesheet['node']->getAttribute( 'id' ) );
 				}
 				if ( $pending_stylesheet['node']->getAttribute( 'class' ) ) {
-					$message .= '.' . $pending_stylesheet['node']->getAttribute( 'class' );
+					$message .= '.' . esc_html( $pending_stylesheet['node']->getAttribute( 'class' ) );
 				}
 				foreach ( $pending_stylesheet['node']->attributes as $attribute ) {
-					if ( 'id' !== $attribute->nodeName || 'class' !== $attribute->nodeName ) {
-						$message .= sprintf( '[%s=%s]', $attribute->nodeName, $attribute->nodeValue );
+					if ( 'id' !== $attribute->nodeName && 'class' !== $attribute->nodeName ) {
+						$message .= sprintf( '[%s=%s]', esc_html( $attribute->nodeName ), esc_html( $attribute->nodeValue ) );
 					}
 				}
 
@@ -2037,6 +2037,9 @@ class AMP_treeshaking_Style_Sanitizer extends AMP_tree_Base_Sanitizer {
 			}
 
 			if ( $comment ) {
+				// Attribute text is copied into an HTML comment in front of style amp-custom.
+				// "<" and "--" would close that comment and run as markup.
+				$comment = str_replace( array( '--', '<' ), array( '- -', '' ), $comment );
 				$this->comments_notice = '<!-- '.$comment.' -->';
 				/*$this->amp_custom_style_element->parentNode->insertBefore(
 					$this->dom->createComment( "\n$comment" ),

@@ -330,6 +330,49 @@ function ampforwp_sanitize_amp_output_buffer( $html ) {
 }
 
 /**
+ * Re-escape comment attributes after the AMP libxml round trip.
+ *
+ * libxml can write raw <, >, and quotes inside a title that contains an HTML
+ * comment. Rewriting each attribute keeps that text inside the value.
+ *
+ * @param string $html AMP comment HTML.
+ * @return string
+ */
+function ampforwp_escape_comment_attributes( $html ) {
+    if ( ! is_string( $html ) || '' === $html ) {
+        return $html;
+    }
+    if ( ! class_exists( 'WP_HTML_Tag_Processor' ) || ! method_exists( 'WP_HTML_Tag_Processor', 'get_attribute_names_with_prefix' ) ) {
+        return $html;
+    }
+
+    $processor = new WP_HTML_Tag_Processor( $html );
+    while ( $processor->next_tag() ) {
+        $names = $processor->get_attribute_names_with_prefix( '' );
+        if ( ! is_array( $names ) ) {
+            continue;
+        }
+        foreach ( $names as $name ) {
+            if ( ! is_string( $name ) ) {
+                continue;
+            }
+            $lower = strtolower( $name );
+            if ( ! preg_match( '/^[A-Za-z_:][A-Za-z0-9:._-]*$/', $name ) || 0 === strpos( $lower, 'on' ) ) {
+                $processor->remove_attribute( $name );
+                continue;
+            }
+            $value = $processor->get_attribute( $name );
+            if ( true === $value || null === $value ) {
+                continue;
+            }
+            $processor->set_attribute( $name, (string) $value );
+        }
+    }
+
+    return $processor->get_updated_html();
+}
+
+/**
  * Drop onclick, defer, and spellcheck only when they are real attribute names.
  *
  * @param string $html HTML string.
@@ -1611,23 +1654,97 @@ if(!function_exists('ampforwp_amp_nonamp_convert')){
                 $re = '/<style\s*type="text\/css">(.*?)<\/style>/si';
                 $subst = "<style type=\"text/css\">$1 ".$nonampCss.$galleryCss."</style>";
                 $returnData = preg_replace($re, $subst, $returnData);
-                $returnData = preg_replace(
-                '/<amp-youtube\sdata-videoid="(.*?)"(.*?)><\/amp-youtube>/',
-                 '<iframe src="'. esc_url("https://www.youtube.com/embed/$1").'" style="width:100%;height:360px;" ></iframe>', $returnData);
+                // Rewrite one real attribute or one real tag. A quote-blind scan
+                // of the whole page turned a comment title containing on="tap
+                // into live handlers. Nothing matched here is copied into the
+                // replacement except an integer slide index.
                 $returnData = preg_replace_callback(
-                '/<amp-iframe(.*?)src="(.*?)"(.*?)><\/amp-iframe>/', 
-                function($matches){
-                    return '<iframe src="'.esc_url($matches[2]).'" style="width:100%;height:400px;" ></iframe>';
-                }, $returnData);
+                    '/<amp-youtube\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>\s*<\/amp-youtube>/i',
+                    'ampforwp_nonamp_convert_youtube_tag',
+                    $returnData
+                );
+                $returnData = preg_replace_callback(
+                    '/<amp-iframe\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>\s*<\/amp-iframe>/i',
+                    'ampforwp_nonamp_convert_iframe_tag',
+                    $returnData
+                );
                 $returnData = preg_replace_callback('/<amp-carousel\s(.*?)>(.*?)<\/amp-carousel>/s', 'ampforwp_non_amp_gallery', $returnData );
-                $returnData = preg_replace('/on="tap(.*?).goToSlide(.*?)"/', 'onclick="currentDiv$2"', $returnData);
-                $returnData = preg_replace('/<span on="tap:AMP\.setState\((.*?)\s:\showSectionSelected\.howSlide - 1(.*?)\)(.*?)/', '<span onclick="plusSlides(-1)$3"', $returnData);
-                $returnData = preg_replace('/<span on="tap:AMP\.setState\((.*?)\s:\showSectionSelected\.howSlide \+ 1(.*?)\)(.*?)>/', '<span onclick="plusSlides(+1)$3">', $returnData);
+                $returnData = preg_replace(
+                    '/\son="tap:[^"]*\.goToSlide\(index=(\d+)\)"/',
+                    ' onclick="currentDiv($1)"',
+                    $returnData
+                );
+                $returnData = preg_replace(
+                    '/\son="tap:AMP\.setState\([^"]*showSectionSelected\.howSlide - 1[^"]*\)"/',
+                    ' onclick="plusSlides(-1)"',
+                    $returnData
+                );
+                $returnData = preg_replace(
+                    '/\son="tap:AMP\.setState\([^"]*showSectionSelected\.howSlide \+ 1[^"]*\)"/',
+                    ' onclick="plusSlides(1)"',
+                    $returnData
+                );
                 $returnData = str_replace('</footer>', '</footer>'.$galleryJs, $returnData);
             break;
         }
         return $returnData;
     }
+}
+
+/**
+ * Read one double- or single-quoted attribute from a tag that was already isolated.
+ *
+ * @param string $tag  Full element, opening tag through its matching close tag.
+ * @param string $name Attribute name.
+ * @return string Attribute value, or an empty string when the attribute is absent.
+ */
+function ampforwp_nonamp_convert_attr( $tag, $name ) {
+    $name = preg_quote( $name, '/' );
+    if ( ! preg_match( '/\s' . $name . '\s*=\s*(?:"([^"]*)"|\'([^\']*)\')/i', $tag, $found ) ) {
+        return '';
+    }
+    if ( isset( $found[1] ) && '' !== $found[1] ) {
+        return $found[1];
+    }
+    return isset( $found[2] ) ? $found[2] : '';
+}
+
+/**
+ * Replace one empty amp-youtube element with an embed iframe.
+ *
+ * The videoid is taken from that tag only. A missing or unexpected id leaves the tag as it was.
+ *
+ * @param array $matches Full amp-youtube element.
+ * @return string
+ */
+function ampforwp_nonamp_convert_youtube_tag( $matches ) {
+    $tag      = isset( $matches[0] ) ? $matches[0] : '';
+    $video_id = ampforwp_nonamp_convert_attr( $tag, 'data-videoid' );
+    if ( ! preg_match( '/^[A-Za-z0-9_-]{1,64}$/', $video_id ) ) {
+        return $tag;
+    }
+    $src = esc_url( 'https://www.youtube.com/embed/' . $video_id );
+    if ( '' === $src ) {
+        return $tag;
+    }
+    return '<iframe src="' . esc_attr( $src ) . '" style="width:100%;height:360px;"></iframe>';
+}
+
+/**
+ * Replace one empty amp-iframe element with an iframe whose src has passed esc_url().
+ *
+ * The src is taken from that tag only. An empty or rejected URL leaves the tag as it was.
+ *
+ * @param array $matches Full amp-iframe element.
+ * @return string
+ */
+function ampforwp_nonamp_convert_iframe_tag( $matches ) {
+    $tag = isset( $matches[0] ) ? $matches[0] : '';
+    $src = esc_url( ampforwp_nonamp_convert_attr( $tag, 'src' ) );
+    if ( '' === $src ) {
+        return $tag;
+    }
+    return '<iframe src="' . esc_attr( $src ) . '" style="width:100%;height:400px;"></iframe>';
 }
 
 // wp_update_nav_menu #3052

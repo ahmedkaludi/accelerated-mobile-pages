@@ -10,7 +10,8 @@
     width : 70px;
     height : 70px;
 }
-#toplevel_page_amp_options a .wp-menu-image:before{display: none}
+#toplevel_page_amp_options a .wp-menu-image:before,
+#toplevel_page_amp_options a .wp-menu-image svg{display: none}
 
 body #toplevel_page_amp_options .wp-menu-image{
     background-image:

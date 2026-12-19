@@ -37,10 +37,8 @@ function ampforwp_minify_html_output($content_buffer){
     if(preg_match('/<input(.*?)type="image"(.*?)>/', $content_buffer)){
         $content_buffer = preg_replace('/<input(.*?)type="image"(.*?)src="(.*?)"(.*?)>/', '<amp-img src="$3" layout="responsive" width="150" height="50" style="width:150px;height:50px;"></amp-img>', $content_buffer);
     }
-    if(preg_match('/<figcaption class="ampforwp-blocks-gallery-caption">(.*?)<\/figcaption>/', $content_buffer)){
-        $content_buffer = preg_replace('/&lt;/', '<', $content_buffer);
-        $content_buffer = preg_replace('/&gt;/', '>', $content_buffer);
-    }
+    // Do not decode &lt; and &gt; for the whole page. A figcaption string inside a
+    // comment attribute made every escaped comment tag live HTML.
     /* phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript */
     if(function_exists('googlesitekit_activate_plugin') && preg_match('/<script custom-element="amp-auto-ads"(.*?)src="(.*?)" async><\/script>(.*?)<amp-auto-ads/', $content_buffer)==0){
         /* phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript */
@@ -58,9 +56,7 @@ function ampforwp_minify_html_output($content_buffer){
         /* phpcs:ignore WordPress.WP.EnqueuedResources.NonEnqueuedScript */
         $content_buffer = preg_replace('/<script(.*?)src="https:\/\/www.google-analytics.com\/analytics.js"><\/script>/', '', $content_buffer);
     }
-    if(preg_match('/<blockquote class="imgur-embed(.*?)"(.*?)data-id="(.*?)"(.*?)<\/blockquote>/', $content_buffer)){
-        $content_buffer = preg_replace('/<blockquote class="imgur-embed(.*?)"(.*?)data-id="(.*?)"(.*?)<\/blockquote>/', '<amp-imgur data-imgur-id="$3" layout="responsive" width="500" height="600"></amp-imgur>', $content_buffer);
-    }
+    $content_buffer = ampforwp_convert_embed_blockquotes( $content_buffer );
     if ( class_exists( 'Jetpack' ) && preg_match('/<div(.*?)id="v-(.*?)-(.*?)"(.*?)class="video-player">(.*?)<\/div>/', $content_buffer)) {
         $content_buffer = preg_replace('/<div(.*?)id="v-(.*?)-(.*?)"(.*?)class="video-player">(.*?)<\/div>/', '<div$1id="v-$2-$3"$4class="video-player"><amp-iframe width="300" height="150" sandbox="allow-scripts allow-same-origin" layout="responsive" src="https://videopress.com/embed/$2"></amp-iframe></div>', $content_buffer);
     }
@@ -99,10 +95,6 @@ function ampforwp_minify_html_output($content_buffer){
         $content_buffer = preg_replace('/<fw-embed-feed(.*?)<\/fw-embed-feed>/', '', $content_buffer);
     }
 
-    if(preg_match('/<blockquote\sclass="wp-embedded-content"(.*?)<a href="(.*?)"(.*?)<\/blockquote>/', $content_buffer)){
-        $content_buffer = preg_replace('/<blockquote\sclass="wp-embedded-content"(.*?)<a href="(.*?)"(.*?)<\/blockquote>/', '<amp-wordpress-embed width="400" height="400" data-url="$2" ></amp-wordpress-embed>', $content_buffer);
-        $content_buffer = preg_replace('/<amp-iframe(.*?)class="wp-embedded-content(.*?)<\/amp-iframe>/', '', $content_buffer);
-    }
     if(preg_match('/<amp-iframe(.*?)\ssrc="(.*?)"(.*?)>/', $content_buffer)){
         $content_buffer = preg_replace_callback('/<amp-iframe(.*?)\ssrc="(.*?)"(.*?)>/', 
             function($matches){
@@ -128,9 +120,6 @@ function ampforwp_minify_html_output($content_buffer){
         $content_buffer = preg_replace('/<amp-iframe\sclass="instagram-media(.*?)"(.*?)src="https:\/\/instagram.com\/p\/(.*?)\/(.*?)"(.*?)><\/amp-iframe>/', '<amp-instagram data-shortcode="$3" data-captioned width="400" height="400"layout="responsive"></amp-instagram>', $content_buffer); 
     }
 
-    if(preg_match('/<blockquote\sclass="instagram-media\s(.*?)"(.*?)data-instgrm-permalink="(.*?)p\/(.*?)"(.*?)<\/blockquote>/', $content_buffer)){
-        $content_buffer = preg_replace('/<blockquote\sclass="instagram-media\s(.*?)"(.*?)data-instgrm-permalink="(.*?)p\/(.*?)"(.*?)<\/blockquote>/', '<amp-instagram data-shortcode="$4" width="400" height="400"layout="responsive"></amp-instagram>', $content_buffer); 
-    }
 
     global $redux_builder_amp;
     if( isset($redux_builder_amp['ampforwp_cache_minimize_mode']) && !$redux_builder_amp['ampforwp_cache_minimize_mode']){
@@ -221,6 +210,391 @@ function ampforwp_minify_html_output($content_buffer){
 
     return $content_buffer;
 
+}
+
+/**
+ * Convert real Imgur, Instagram, and WordPress embed blockquotes.
+ *
+ * The match has to be a tag. The same text inside a quoted attribute is left alone,
+ * because a quote-blind replacement turned the tail of a comment title into live attributes.
+ *
+ * @param string $html Full AMP page HTML.
+ * @return string
+ */
+function ampforwp_convert_embed_blockquotes( $html ) {
+    if ( ! is_string( $html ) || '' === $html ) {
+        return $html;
+    }
+    if ( false === stripos( $html, '<blockquote' ) && false === stripos( $html, '<amp-iframe' ) ) {
+        return $html;
+    }
+
+    $length = strlen( $html );
+    $out    = '';
+    $i      = 0;
+    $did_wp = false;
+
+    while ( $i < $length ) {
+        $lt = strpos( $html, '<', $i );
+        if ( false === $lt ) {
+            $out .= substr( $html, $i );
+            break;
+        }
+        $out  .= substr( $html, $i, $lt - $i );
+        $token = ampforwp_read_markup_token( $html, $lt );
+        if ( null === $token || $token['end'] <= $lt ) {
+            $out .= '<';
+            $i    = $lt + 1;
+            continue;
+        }
+
+        $embed = ampforwp_blockquote_embed( $html, $token, $token['end'] );
+        if ( null !== $embed ) {
+            $out .= $embed['html'];
+            if ( ! empty( $embed['wp'] ) ) {
+                $did_wp = true;
+            }
+            $i = $embed['end'];
+            continue;
+        }
+
+        $out .= substr( $html, $lt, $token['end'] - $lt );
+        $i    = $token['end'];
+    }
+
+    if ( $did_wp ) {
+        $out = ampforwp_strip_wp_embedded_iframes( $out );
+    }
+
+    return $out;
+}
+
+/**
+ * Read one markup token at a '<', without treating quoted > as the end of the tag.
+ *
+ * @param string $html   HTML string.
+ * @param int    $offset Offset of a '<'.
+ * @return array|null
+ */
+function ampforwp_read_markup_token( $html, $offset ) {
+    $length = strlen( $html );
+    if ( $offset < 0 || $offset >= $length || '<' !== $html[ $offset ] ) {
+        return null;
+    }
+
+    if ( $offset + 4 <= $length && '<!--' === substr( $html, $offset, 4 ) ) {
+        $end = strpos( $html, '-->', $offset + 4 );
+        return array(
+            'kind' => 'skip',
+            'end'  => false === $end ? $length : $end + 3,
+        );
+    }
+
+    if ( $offset + 9 <= $length && '<![CDATA[' === substr( $html, $offset, 9 ) ) {
+        $end = strpos( $html, ']]>', $offset + 9 );
+        return array(
+            'kind' => 'skip',
+            'end'  => false === $end ? $length : $end + 3,
+        );
+    }
+
+    $i = $offset + 1;
+    if ( $i < $length && ( '!' === $html[ $i ] || '?' === $html[ $i ] ) ) {
+        $end = strpos( $html, '>', $i );
+        return array(
+            'kind' => 'skip',
+            'end'  => false === $end ? $length : $end + 1,
+        );
+    }
+
+    $closing = false;
+    if ( $i < $length && '/' === $html[ $i ] ) {
+        $closing = true;
+        $i++;
+    }
+
+    $name_start = $i;
+    while ( $i < $length && ampforwp_amp_buffer_is_name_char( $html[ $i ] ) ) {
+        $i++;
+    }
+    if ( $i === $name_start ) {
+        return null;
+    }
+
+    $name     = strtolower( substr( $html, $name_start, $i - $name_start ) );
+    $attrs    = array();
+    $self     = false;
+    $complete = false;
+
+    while ( $i < $length ) {
+        while ( $i < $length && ampforwp_amp_buffer_is_ws( $html[ $i ] ) ) {
+            $i++;
+        }
+        if ( $i >= $length ) {
+            break;
+        }
+        if ( '/' === $html[ $i ] ) {
+            $self = true;
+            $i++;
+            continue;
+        }
+        if ( '>' === $html[ $i ] ) {
+            $i++;
+            $complete = true;
+            break;
+        }
+
+        $attr_start = $i;
+        while ( $i < $length && ! ampforwp_amp_buffer_is_attr_stop( $html[ $i ] ) ) {
+            $i++;
+        }
+        if ( $i === $attr_start ) {
+            $i++;
+            continue;
+        }
+        $attr_name = strtolower( substr( $html, $attr_start, $i - $attr_start ) );
+        while ( $i < $length && ampforwp_amp_buffer_is_ws( $html[ $i ] ) ) {
+            $i++;
+        }
+        $value = true;
+        if ( $i < $length && '=' === $html[ $i ] ) {
+            $i++;
+            while ( $i < $length && ampforwp_amp_buffer_is_ws( $html[ $i ] ) ) {
+                $i++;
+            }
+            if ( $i < $length && ( '"' === $html[ $i ] || "'" === $html[ $i ] ) ) {
+                $quote  = $html[ $i ];
+                $i++;
+                $vstart = $i;
+                while ( $i < $length && $html[ $i ] !== $quote ) {
+                    $i++;
+                }
+                $value = substr( $html, $vstart, $i - $vstart );
+                if ( $i < $length ) {
+                    $i++;
+                }
+            } else {
+                $vstart = $i;
+                while ( $i < $length && ! ampforwp_amp_buffer_is_ws( $html[ $i ] ) && '>' !== $html[ $i ] ) {
+                    $i++;
+                }
+                $value = substr( $html, $vstart, $i - $vstart );
+            }
+        }
+        if ( ! array_key_exists( $attr_name, $attrs ) ) {
+            $attrs[ $attr_name ] = $value;
+        }
+    }
+
+    return array(
+        'kind'         => 'tag',
+        'name'         => $name,
+        'closing'      => $closing,
+        'self_closing' => $self,
+        'complete'     => $complete,
+        'attrs'        => $attrs,
+        'end'          => $i,
+    );
+}
+
+/**
+ * Replace one real embed blockquote, or return null when the tag is not an embed.
+ *
+ * @param string $html     HTML string.
+ * @param array  $token    Token from ampforwp_read_markup_token().
+ * @param int    $open_end Offset just after the opening tag.
+ * @return array{html:string,end:int,wp:bool}|null
+ */
+function ampforwp_blockquote_embed( $html, $token, $open_end ) {
+    if ( 'tag' !== $token['kind'] || 'blockquote' !== $token['name'] || ! empty( $token['closing'] ) || empty( $token['complete'] ) || ! empty( $token['self_closing'] ) ) {
+        return null;
+    }
+    $attrs = $token['attrs'];
+    $first = '';
+    foreach ( $attrs as $name => $unused ) {
+        $first = $name;
+        break;
+    }
+    if ( 'class' !== $first ) {
+        return null;
+    }
+
+    $class = isset( $attrs['class'] ) ? (string) $attrs['class'] : '';
+    $close = ampforwp_find_closing_tag( $html, $open_end, 'blockquote' );
+    if ( null === $close ) {
+        return null;
+    }
+
+    $replacement = '';
+    $is_wp       = false;
+    if ( 0 === strpos( $class, 'imgur-embed' ) && isset( $attrs['data-id'] ) && true !== $attrs['data-id'] ) {
+        $replacement = '<amp-imgur data-imgur-id="' . ampforwp_embed_escape_attr( $attrs['data-id'] ) . '" layout="responsive" width="500" height="600"></amp-imgur>';
+    } elseif ( ampforwp_instagram_embed_class( $class ) && isset( $attrs['data-instgrm-permalink'] ) && true !== $attrs['data-instgrm-permalink'] ) {
+        $permalink = (string) $attrs['data-instgrm-permalink'];
+        $pos       = strpos( $permalink, 'p/' );
+        if ( false === $pos ) {
+            return null;
+        }
+        $replacement = '<amp-instagram data-shortcode="' . ampforwp_embed_escape_attr( substr( $permalink, $pos + 2 ) ) . '" width="400" height="400"layout="responsive"></amp-instagram>';
+    } elseif ( 'wp-embedded-content' === $class ) {
+        $href = ampforwp_first_anchor_href( $html, $open_end, $close['close_start'] );
+        if ( '' === $href ) {
+            return null;
+        }
+        $replacement = '<amp-wordpress-embed width="400" height="400" data-url="' . ampforwp_embed_escape_attr( $href ) . '" ></amp-wordpress-embed>';
+        $is_wp       = true;
+    } else {
+        return null;
+    }
+
+    return array(
+        'html' => $replacement,
+        'end'  => $close['close_end'],
+        'wp'   => $is_wp,
+    );
+}
+
+/**
+ * Instagram's class value is "instagram-media" plus whitespace.
+ *
+ * @param string $class Class attribute value.
+ * @return bool
+ */
+function ampforwp_instagram_embed_class( $class ) {
+    $prefix = 'instagram-media';
+    if ( 0 !== strpos( $class, $prefix ) || strlen( $class ) <= strlen( $prefix ) ) {
+        return false;
+    }
+    return ampforwp_amp_buffer_is_ws( $class[ strlen( $prefix ) ] );
+}
+
+/**
+ * Find the matching end tag, ignoring the same letters inside attribute values.
+ *
+ * @param string $html HTML string.
+ * @param int    $from Offset to start scanning.
+ * @param string $name Lowercase tag name.
+ * @return array{close_start:int,close_end:int}|null
+ */
+function ampforwp_find_closing_tag( $html, $from, $name ) {
+    $length = strlen( $html );
+    $i      = $from;
+    $depth  = 1;
+
+    while ( $i < $length ) {
+        $lt = strpos( $html, '<', $i );
+        if ( false === $lt ) {
+            return null;
+        }
+        $token = ampforwp_read_markup_token( $html, $lt );
+        if ( null === $token || $token['end'] <= $lt ) {
+            $i = $lt + 1;
+            continue;
+        }
+        if ( 'tag' === $token['kind'] && $token['name'] === $name && ! empty( $token['complete'] ) ) {
+            if ( ! empty( $token['closing'] ) ) {
+                $depth--;
+                if ( 0 === $depth ) {
+                    return array(
+                        'close_start' => $lt,
+                        'close_end'   => $token['end'],
+                    );
+                }
+            } elseif ( empty( $token['self_closing'] ) ) {
+                $depth++;
+            }
+        }
+        $i = $token['end'];
+    }
+
+    return null;
+}
+
+/**
+ * Href of the first real anchor between two offsets.
+ *
+ * @param string $html  HTML string.
+ * @param int    $start Start offset.
+ * @param int    $end   End offset.
+ * @return string
+ */
+function ampforwp_first_anchor_href( $html, $start, $end ) {
+    $i = $start;
+    while ( $i < $end ) {
+        $lt = strpos( $html, '<', $i );
+        if ( false === $lt || $lt >= $end ) {
+            return '';
+        }
+        $token = ampforwp_read_markup_token( $html, $lt );
+        if ( null === $token || $token['end'] <= $lt ) {
+            $i = $lt + 1;
+            continue;
+        }
+        if ( 'tag' === $token['kind'] && 'a' === $token['name'] && empty( $token['closing'] ) && isset( $token['attrs']['href'] ) && true !== $token['attrs']['href'] ) {
+            return (string) $token['attrs']['href'];
+        }
+        if ( $token['end'] > $end ) {
+            return '';
+        }
+        $i = $token['end'];
+    }
+    return '';
+}
+
+/**
+ * Decode a captured attribute once, then escape it for an attribute we write.
+ *
+ * @param string $value Raw attribute text.
+ * @return string
+ */
+function ampforwp_embed_escape_attr( $value ) {
+    $value = html_entity_decode( (string) $value, ENT_QUOTES, 'UTF-8' );
+    return esc_attr( $value );
+}
+
+/**
+ * Drop real amp-iframe elements whose class starts with wp-embedded-content.
+ *
+ * @param string $html HTML string.
+ * @return string
+ */
+function ampforwp_strip_wp_embedded_iframes( $html ) {
+    $length = strlen( $html );
+    $out    = '';
+    $i      = 0;
+
+    while ( $i < $length ) {
+        $lt = strpos( $html, '<', $i );
+        if ( false === $lt ) {
+            $out .= substr( $html, $i );
+            break;
+        }
+        $out  .= substr( $html, $i, $lt - $i );
+        $token = ampforwp_read_markup_token( $html, $lt );
+        if ( null === $token || $token['end'] <= $lt ) {
+            $out .= '<';
+            $i    = $lt + 1;
+            continue;
+        }
+
+        $class = ( isset( $token['attrs']['class'] ) && true !== $token['attrs']['class'] ) ? (string) $token['attrs']['class'] : '';
+        if ( 'tag' === $token['kind'] && 'amp-iframe' === $token['name'] && empty( $token['closing'] ) && ! empty( $token['complete'] ) && 0 === strpos( $class, 'wp-embedded-content' ) ) {
+            if ( ! empty( $token['self_closing'] ) ) {
+                $i = $token['end'];
+                continue;
+            }
+            $close = ampforwp_find_closing_tag( $html, $token['end'], 'amp-iframe' );
+            if ( null !== $close ) {
+                $i = $close['close_end'];
+                continue;
+            }
+        }
+
+        $out .= substr( $html, $lt, $token['end'] - $lt );
+        $i    = $token['end'];
+    }
+
+    return $out;
 }
 
 
@@ -361,6 +735,23 @@ function ampforwp_code_to_add_in_htaccess(){
     return $htaccess_cntn;
 }
 
+/**
+ * CSS inside real style elements. Comment text and other body HTML are excluded
+ * so a guest comment cannot be copied into style amp-custom.
+ *
+ * @param string $html Full AMP page HTML.
+ * @return string
+ */
+function ampforwp_tree_shaking_style_css( $html ) {
+    if ( ! is_string( $html ) || '' === $html ) {
+        return '';
+    }
+    if ( ! preg_match_all( '/<style\b[^>]*>(.*?)<\/style>/is', $html, $blocks ) ) {
+        return '';
+    }
+    return implode( "\n", $blocks[1] );
+}
+
 function ampforwp_white_list_selectors($completeContent){
     $white_list = array();
     if(ampforwp_get_setting('ampforwp_css_tree_shaking')==1 && ampforwp_get_setting('content-sneak-peek')==1 ){
@@ -370,10 +761,14 @@ function ampforwp_white_list_selectors($completeContent){
        $white_list[] = '.amp-carousel-img img';
     }
     $white_list = (array)apply_filters('ampforwp_tree_shaking_white_list_selector',$white_list);
+    $style_css = ampforwp_tree_shaking_style_css( $completeContent );
     $w_l_str = '';
     for($i=0;$i<count($white_list);$i++){
         $f = $white_list[$i];
-        preg_match_all('/'.$f.'{(.*?)}/s', $completeContent, $matches);
+        if ( ! is_string( $f ) || '' === $f ) {
+            continue;
+        }
+        preg_match_all('/'.$f.'{(.*?)}/s', $style_css, $matches);
         if(isset($matches[0][0])){
             $w_l_str .= $matches[0][0];
         }
@@ -396,13 +791,14 @@ if( !function_exists("ampforwp_tree_shaking_purify_amphtml") ){
             libxml_use_internal_errors(true);
             $tmpDoc->loadHTML($completeContent);
             $font_css = '';
+            $style_css = ampforwp_tree_shaking_style_css( $completeContent );
             if('swift-icons'==ampforwp_get_setting('ampforwp_font_icon')){
-                preg_match_all("/@font-face\s\{(.*?)\}/si", $completeContent, $matches);
+                preg_match_all("/@font-face\s\{(.*?)\}/si", $style_css, $matches);
                 foreach ($matches[0] as $key => $value) {
                     $font_css .= $value;
                 }
             }
-                preg_match_all("/@font-face{(.*?)\}/si", $completeContent, $matches1);
+                preg_match_all("/@font-face{(.*?)\}/si", $style_css, $matches1);
                 foreach ($matches1[0] as $key => $value) {
                     $font_css .= $value;
                 }
@@ -424,6 +820,10 @@ if( !function_exists("ampforwp_tree_shaking_purify_amphtml") ){
                 $sheet.=$font_css;
                 $sheet.=$white_lists;
                 $sheet = stripcslashes($sheet);
+                // \x3c / \074 in scraped CSS become "<" here. Drop the style end tag
+                // so that markup cannot leave <style amp-custom>. Keep ">" for child combinators.
+                $sheet = str_replace( "\0", '', $sheet );
+                $sheet = preg_replace( '#</\s*style#i', '', $sheet );
                 if(strpos($sheet, '-keyframes')!==false){
                     $sheet = preg_replace("/@(-o-|-moz-|-webkit-|-ms-)*keyframes\s(.*?){([0-9%a-zA-Z,\s.]*{(.*?)})*[\s\n]*}/s", "", $sheet);
                 }
@@ -432,13 +832,15 @@ if( !function_exists("ampforwp_tree_shaking_purify_amphtml") ){
                 if(class_exists('transposh_plugin')){
                      ampforwp_clear_css_on_transposh_rtl($sheet);
                 }
-                if(preg_match('/<style\samp-custom>(.*?)<\/style>/s', $completeContent,$matches)){
-                    $completeContent = preg_replace("/<style\samp-custom>(.*?)<\/style>/s", "".$comment."<style amp-custom>".$sheet."</style>", $completeContent);
-                }else if(preg_match('/<style\samp-custom>(.*)<\/style>/s', $completeContent,$matches)){
-                    $completeContent = preg_replace("/<style\samp-custom>(.*)<\/style>/s", "".$comment."<style amp-custom>".$sheet."</style>", $completeContent);
-                }else if(preg_match('/<style\samp-custom>.*<\/style>/s', $completeContent,$matches)){
-                     $completeContent = preg_replace("/<style\samp-custom>.*<\/style>/s", "".$comment."<style amp-custom>".$sheet."</style>", $completeContent);
-                }
+                $injected = $comment . '<style amp-custom>' . $sheet . '</style>';
+                $completeContent = preg_replace_callback(
+                    '/<style\samp-custom>.*?<\/style>/s',
+                    function () use ( $injected ) {
+                        return $injected;
+                    },
+                    $completeContent,
+                    1
+                );
             }
         }
         //for fonts
