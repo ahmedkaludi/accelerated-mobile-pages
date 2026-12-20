@@ -167,11 +167,11 @@ function amp_content_editor_meta_save( $post_id ) {
   // Checks save status
     $is_autosave    = wp_is_post_autosave( $post_id );
     $is_revision    = wp_is_post_revision( $post_id );
-    /* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized */
-    $is_valid_nonce = (isset( $_POST['amp_content_editor_nonce'] ) && wp_verify_nonce( $_POST[ 'amp_content_editor_nonce' ], basename( __FILE__ ) ) ) ? 'true' : 'false';
+    // A boolean, not the strings 'true' / 'false': both strings are truthy, so the old check never stopped a save.
+    $is_valid_nonce = isset( $_POST['amp_content_editor_nonce'] ) && wp_verify_nonce( sanitize_key( wp_unslash( $_POST[ 'amp_content_editor_nonce' ] ) ), basename( __FILE__ ) );
 
     // Exits script depending on save status
-    if ( $is_autosave || $is_revision || ! $is_valid_nonce ) {
+    if ( $is_autosave || $is_revision || ! $is_valid_nonce || ! current_user_can( 'edit_post', $post_id ) ) {
         return;
     }
 

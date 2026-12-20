@@ -1002,33 +1002,36 @@ function ampforwp_title_meta_save( $post_id ) {
     // Checks save status
     $is_autosave = wp_is_post_autosave( $post_id );
     $is_revision = wp_is_post_revision( $post_id );
-	/* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized */
-    $is_valid_nonce = ( isset( $_POST[ 'ampforwp_title_nonce' ] ) && wp_verify_nonce( $_POST[ 'ampforwp_title_nonce' ], basename( __FILE__ ) ) ) ? 'true' : 'false';
-	/* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized */
-    $is_valid_nonce_ia = ( isset( $_POST[ 'ampforwp_ia_nonce' ] ) && wp_verify_nonce( $_POST[ 'ampforwp_ia_nonce' ], basename( __FILE__ ) ) ) ? 'true' : 'false';
+	// Booleans, not the strings 'true' / 'false': both strings are truthy, so the old check never stopped a save.
+    $is_valid_nonce = isset( $_POST[ 'ampforwp_title_nonce' ] ) && wp_verify_nonce( sanitize_key( wp_unslash( $_POST[ 'ampforwp_title_nonce' ] ) ), basename( __FILE__ ) );
+    $is_valid_nonce_ia = isset( $_POST[ 'ampforwp_ia_nonce' ] ) && wp_verify_nonce( sanitize_key( wp_unslash( $_POST[ 'ampforwp_ia_nonce' ] ) ), basename( __FILE__ ) );
+    $is_valid_nonce_filtered = isset( $_POST[ 'ampforwp_filtered_post_nounce' ] ) && wp_verify_nonce( sanitize_key( wp_unslash( $_POST[ 'ampforwp_filtered_post_nounce' ] ) ), 'ampforwp_filtered_post_nounce' );
 
     // Exits script depending on save status
-    if ( $is_autosave || $is_revision || !$is_valid_nonce || !$is_valid_nonce_ia) {
+    if ( $is_autosave || $is_revision || ! current_user_can( 'edit_post', $post_id ) ) {
         return;
     }
-	
+
+    // Each meta box prints its own nonce and not every box is shown on every screen (the Instant
+    // Articles box only when that feature is on), so a field is saved only when the nonce of the
+    // box that prints it is valid.
     // Checks for radio buttons and saves if needed
-    if( isset( $_POST[ 'ampforwp-amp-on-off' ] ) ) {
+    if( $is_valid_nonce && isset( $_POST[ 'ampforwp-amp-on-off' ] ) ) {
 		/* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash */
         $ampforwp_amp_status = sanitize_text_field( $_POST[ 'ampforwp-amp-on-off' ] );
         update_post_meta( $post_id, 'ampforwp-amp-on-off', $ampforwp_amp_status );
     }
-    if( isset( $_POST[ 'ampforwp-ia-on-off' ] ) ) {
+    if( $is_valid_nonce_ia && isset( $_POST[ 'ampforwp-ia-on-off' ] ) ) {
 		/* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash */
         $ampforwp_amp_status = sanitize_text_field( $_POST[ 'ampforwp-ia-on-off' ] );
         update_post_meta( $post_id, 'ampforwp-ia-on-off', $ampforwp_amp_status );
     }
-     if( isset( $_POST[ 'ampforwp-redirection-on-off' ] ) ) {
+     if( $is_valid_nonce && isset( $_POST[ 'ampforwp-redirection-on-off' ] ) ) {
 		/* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash */
         $ampforwp_redirection_status = sanitize_text_field( $_POST[ 'ampforwp-redirection-on-off' ] );
         update_post_meta( $post_id, 'ampforwp-redirection-on-off', $ampforwp_redirection_status );
     }
-	if ( isset( $_POST['ampforwp_filtered_post_ids'] ) && current_user_can( 'edit_post', $post_id ) ) {
+	if ( $is_valid_nonce_filtered && isset( $_POST['ampforwp_filtered_post_ids'] ) ) {
 		$raw     = wp_unslash( $_POST['ampforwp_filtered_post_ids'] ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- decoded and rebuilt below.
 		$decoded = json_decode( is_string( $raw ) ? $raw : '' );
 		$clean   = array();

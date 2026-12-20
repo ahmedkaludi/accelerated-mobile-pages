@@ -59,10 +59,21 @@ function ampforwp_add_deactivation_feedback_modal() {
  * @since 1.4.0
  */
 function ampforwp_send_feedback() {
- /* phpcs:ignore WordPress.Security.NonceVerification.Missing */
-    if( isset( $_POST['data'] ) ) {
+    // The feedback form is only shown on the Plugins screen, so only users who can manage plugins may send it.
+    if ( ! current_user_can( 'activate_plugins' ) ) {
+        wp_die( '', '', array( 'response' => 403 ) );
+    }
+
+    $form = array();
+ /* phpcs:ignore WordPress.Security.NonceVerification.Missing -- the nonce travels inside the serialized form and is checked below. */
+    if( isset( $_POST['data'] ) && is_string( $_POST['data'] ) ) {
         /* phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized,WordPress.Security.NonceVerification.Missing */
         parse_str( wp_unslash( $_POST['data'] ), $form );
+    }
+
+    $nonce = ( isset( $form['ampforwp_feedback_nonce'] ) && is_string( $form['ampforwp_feedback_nonce'] ) ) ? sanitize_key( $form['ampforwp_feedback_nonce'] ) : '';
+    if ( ! wp_verify_nonce( $nonce, 'ampforwp_send_feedback' ) ) {
+        wp_die( '', '', array( 'response' => 403 ) );
     }
 
     $text = '';

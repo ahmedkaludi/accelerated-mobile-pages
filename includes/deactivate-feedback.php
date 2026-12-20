@@ -21,6 +21,7 @@ shuffle($reasons);
 <div id="ampforwp-reloaded-feedback-overlay" style="display: none;">
     <div id="ampforwp-reloaded-feedback-content">
 	<form action="" method="post">
+	    <?php wp_nonce_field( 'ampforwp_send_feedback', 'ampforwp_feedback_nonce', false ); ?>
 	    <h3><strong><?php echo esc_html__('If you have a moment, please let us know why you are deactivating:', 'accelerated-mobile-pages'); ?></strong></h3>
 	    <ul>
                 <?php 
