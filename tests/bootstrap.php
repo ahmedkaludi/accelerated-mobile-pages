@@ -1,13 +1,10 @@
 <?php
-// Exit if accessed directly
-if ( ! defined( 'ABSPATH' ) ) {
-    exit;
-}
+// PHPUnit bootstrap: WordPress is not loaded yet here, so there is no ABSPATH check in this file.
 $_tests_dir = getenv( 'WP_TESTS_DIR' );
 if ( ! $_tests_dir ) {
 	$_tests_dir = '/tmp/wordpress-tests-lib';
 }
-define('PLUGIN_NAME','accelerated-mobile-pages');
+define('PLUGIN_NAME','accelerated-moblie-pages.php');
 define('PLUGIN_FOLDER',basename(dirname( __DIR__ )));
 define('PLUGIN_PATH',PLUGIN_FOLDER.'/'.PLUGIN_NAME);
 // Activates this plugin in WordPress so it can be tested.
